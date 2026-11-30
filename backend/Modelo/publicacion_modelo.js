@@ -198,6 +198,9 @@ async function actualizarMaterialesCreacion(idCreacion, idMateriales, cantidades
         id_materiales: idMaterial,
         cantidad: cantidades[idMaterial] ?? 1,
     }));
+    // Un borrador puede quedarse sin materiales: ya se borraron los anteriores y no hay nada que insertar
+    if (filas.length === 0) return true;
+
     const { error: errorInsertar } = await supabase
         .from('materiales_creaciones')
         .insert(filas);
