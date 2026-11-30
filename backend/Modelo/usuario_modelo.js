@@ -199,7 +199,10 @@ async function correoEnUso(correo, idVerificadorExcluido = null) {
     ];
 
     for (const { tabla, llave } of tablas) {
-        let query = supabase.from(tabla).select(llave).eq('correo', correo).limit(1);
+        let query = supabase.from(tabla)
+        .select(llave)
+        .eq('correo', correo)
+        .limit(1);
         if (tabla === 'mverificador' && idVerificadorExcluido) {
             query = query.neq('id_verificador', idVerificadorExcluido);
         }

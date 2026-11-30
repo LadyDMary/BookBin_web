@@ -176,7 +176,8 @@ async function crearCreacion(req, res) {
     return res.status(500).json({ error: "No se pudo guardar la creación" });
   }
 }
-//funciones para actualizar una creacion
+// Reemplaza la función actualizarCreacion completa de controlador/publicaciones_controlador.js
+
 async function actualizarCreacion(req, res) {
   const id = Number(req.params.id);
   const idUsuario = Number(req.body.id_usuario);
@@ -185,6 +186,10 @@ async function actualizarCreacion(req, res) {
     return res.status(400).json({ error: "Datos de la creación no válidos." });
   }
 
+  // 'borrador' = seguir guardando sin publicar; 'publicar' o 'guardar' = validación completa
+  const accion = (req.body.accion || "").toString();
+  const quedaBorrador = accion === "borrador";
+
   // 1. Validar con las mismas reglas que al crear
   const nombre = (req.body.nombre || "").trim();
   const descripcion = (req.body.descripcion || "").trim();
@@ -192,7 +197,7 @@ async function actualizarCreacion(req, res) {
 
   const problema = Validacion.validarCamposCreacion(
     { nombre, descripcion, instrucciones },
-    false,
+    quedaBorrador,
   );
   if (problema) {
     return res.status(400).json({ error: problema });
@@ -201,7 +206,7 @@ async function actualizarCreacion(req, res) {
   // Materiales: si los mandan, debe quedar al menos uno
   const enviaronMateriales = req.body.id_materiales !== undefined;
   const idMateriales = leerMateriales(req.body.id_materiales);
-  if (enviaronMateriales && idMateriales.length === 0) {
+  if (enviaronMateriales && idMateriales.length === 0 && !quedaBorrador) {
     return res.status(400).json({ error: "Selecciona al menos un material." });
   }
   const cantidades = leerCantidades(req.body.cantidades, idMateriales);
@@ -230,6 +235,22 @@ async function actualizarCreacion(req, res) {
         .json({ error: "Solo puedes editar tus propias creaciones." });
     }
 
+    // Una creación ya publicada no puede regresar a borrador
+    const eraBorrador = Number(anterior.borrador) === 1;
+    if (quedaBorrador && !eraBorrador) {
+      return res
+        .status(400)
+        .json({ error: "Esta creación ya fue publicada; no se puede volver borrador." });
+    }
+
+    // Para publicar un borrador hace falta imagen (la nueva o la que ya tenía)
+    const sePublica = eraBorrador && !quedaBorrador;
+    if (sePublica && !req.file && !anterior.imagen) {
+      return res
+        .status(400)
+        .json({ error: "Agrega una imagen para publicar la creación." });
+    }
+
     // 3. Guardar los cambios
     const cambios = { nombre, descripcion, instrucciones };
     if (req.file) {
@@ -237,12 +258,22 @@ async function actualizarCreacion(req, res) {
       cambios.imagen = nuevaImagen;
     }
 
-    // Si la creación había sido rechazada, al corregirla se reenvía a verificación
-    const reenviada = anterior.veces_rechazada > 0 && anterior.borrador === 1;
-    if (reenviada) {
+    // Al publicar un borrador se manda a verificación.
+    // Si era una creación rechazada, además queda marcada como corregida.
+    const reenviada = sePublica && anterior.veces_rechazada > 0;
+    if (sePublica) {
       cambios.borrador = 0;
       cambios.aprovado = 0;
+    }
+    if (reenviada) {
       cambios.corregida = 1;
+    }
+
+    // Si ya estaba aprobada, cualquier cambio vuelve a pasar por un verificador:
+    // se oculta del inicio hasta que la aprueben otra vez
+    const volvioARevision = !eraBorrador && Number(anterior.aprovado) === 1;
+    if (volvioARevision) {
+      cambios.aprovado = 0;
     }
 
     await Creacion.actualizarCreacion(id, cambios);
@@ -262,7 +293,13 @@ async function actualizarCreacion(req, res) {
     return res.json({
       mensaje: reenviada
         ? "Creación corregida y reenviada a verificación"
-        : "Creación actualizada",
+        : sePublica
+          ? "Creación enviada a verificación"
+          : quedaBorrador
+            ? "Borrador guardado"
+            : volvioARevision
+              ? "Creación actualizada y enviada de nuevo a verificación"
+              : "Creación actualizada",
       id_creacion: id,
       ...cambios,
       id_materiales: idMateriales,
@@ -289,7 +326,6 @@ async function actualizarCreacion(req, res) {
       .json({ error: "No se pudo actualizar la creación." });
   }
 }
-
 //funciones para eliminar una creacion
 async function eliminarCreacion(req, res) {
   const id = Number(req.params.id);
